@@ -1,0 +1,66 @@
+name: Build and Publish CyberChef
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone official CyberChef repository
+        run: |
+          rm -rf repo_src
+          git clone --depth 1 https://github.com/gchq/CyberChef.git repo_src
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Build CyberChef production bundle
+        working-directory: repo_src
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+        run: |
+          npm ci
+          npm run build
+
+      - name: Put built files into gh-pages root
+        run: |
+          OUT_DIR=""
+          for candidate in repo_src/build/prod repo_src/build repo_src/dist; do
+            if [ -d "$candidate" ] && [ -f "$candidate/index.html" ]; then
+              OUT_DIR="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$OUT_DIR" ]; then
+            OUT_DIR=$(find repo_src -maxdepth 3 -name "index.html" -not -path "*/node_modules/*" -not -path "*/src/*" -exec dirname {} \; | head -n 1)
+          fi
+
+          if [ -z "$OUT_DIR" ]; then
+            echo "Build index.html not found!"
+            ls -la repo_src/
+            exit 1
+          fi
+
+          rm -rf /tmp/cyberchef_root
+          mkdir -p /tmp/cyberchef_root
+          cp -r "$OUT_DIR"/. /tmp/cyberchef_root/
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout --orphan gh-pages
+          git reset --hard
+          cp -r /tmp/cyberchef_root/. .
+          touch .nojekyll
+          git add -A
+          git commit -m "Deploy CyberChef from official repo to gh-pages root"
+          git push -f origin gh-pages
+          
